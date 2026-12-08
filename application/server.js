@@ -1,0 +1,318 @@
+
+const express = require('express');
+require('dotenv').config();
+
+const db = require('./db');
+
+const app = express();
+
+app.use(express.json());
+
+// Homepage
+app.get('/', (req, res) => {
+    res.sendFile(__dirname + '/index.html');
+});
+
+// Baraluxe product catalogue
+const products = [
+    {
+        id: 1,
+        n: "Airpods Pro 3",
+        c: "Electronics",
+        p: 249,
+        o: 329,
+        r: 4.8,
+        rv: 2140,
+        pop: 980,
+        i: "https://saivammsiecommerceproject.s3.ap-south-2.amazonaws.com/airpods-pro-3-hero-select-202509_FMT_WHH.jpg",
+        d: "Studio-grade active noise cancellation, 40-hour battery and plush memory-foam cushions for all-day listening."
+    },
+    {
+        id: 2,
+        n: "Apple Watch SE 3",
+        c: "Electronics",
+        p: 299,
+        o: 349,
+        r: 4.6,
+        rv: 1530,
+        pop: 910,
+        i: "https://saivammsiecommerceproject.s3.ap-south-2.amazonaws.com/iphone+smart+watch.webp",
+        d: "Always-on AMOLED display, GPS, heart-rate and sleep tracking, with a 7-day battery in a lightweight aluminium case."
+    },
+    {
+        id: 3,
+        n: "New Balance Shoes",
+        c: "Footwear",
+        p: 200,
+        o: 189,
+        r: 4.7,
+        rv: 1920,
+        pop: 950,
+        i: "https://saivammsiecommerceproject.s3.ap-south-2.amazonaws.com/new-balance-574-black-1-2_3-6a8593c790c4e.webp",
+        d: "Responsive foam cushioning and a breathable knit upper built for daily miles and weekend adventures."
+    },
+    {
+        id: 4,
+        n: "Adidas Samba",
+        c: "Footwear",
+        p: 263,
+        o: null,
+        r: 4.4,
+        rv: 760,
+        pop: 700,
+        i: "https://saivammsiecommerceproject.s3.ap-south-2.amazonaws.com/adidas+shoe+images.jpg",
+        d: "A clean, versatile everyday sneaker in premium leather with a durable cupsole."
+    },
+    {
+        id: 5,
+        n: "Nike Shoes",
+        c: "Footwear",
+        p: 159,
+        o: 199,
+        r: 4.6,
+        rv: 540,
+        pop: 520,
+        i: "https://saivammsiecommerceproject.s3.ap-south-2.amazonaws.com/ad22b92Nike-HJ1102-115_1.avif",
+        d: "Aggressive grip, a protective toe cap and waterproof mesh for confident off-road performance."
+    },
+    {
+        id: 6,
+        n: "Adidas White T-shirt",
+        c: "Fashion",
+        p: 55,
+        o: null,
+        r: 4.3,
+        rv: 3100,
+        pop: 830,
+        i: "https://saivammsiecommerceproject.s3.ap-south-2.amazonaws.com/adidas+tshirt.jpg",
+        d: "Heavyweight 100% organic cotton with a relaxed, structured fit that gets better with every wear."
+    },
+    {
+        id: 7,
+        n: "Brown Leather Jacket",
+        c: "Fashion",
+        p: 179,
+        o: 249,
+        r: 4.7,
+        rv: 690,
+        pop: 610,
+        i: "https://saivammsiecommerceproject.s3.ap-south-2.amazonaws.com/Leather+Jacket+men's.jpg",
+        d: "Lightweight, windproof and water-resistant shell with taped seams and packable design."
+    },
+    {
+        id: 8,
+        n: "Safari Backpack",
+        c: "Accessories",
+        p: 65,
+        o: null,
+        r: 4.8,
+        rv: 980,
+        pop: 790,
+        i: "https://saivammsiecommerceproject.s3.ap-south-2.amazonaws.com/backpack+image.jpg",
+        d: "Full-grain mesh with a padded 16-inch laptop sleeve and smart organization for work and travel."
+    },
+    {
+        id: 9,
+        n: "Ray-Ban Meta Gen 1 Sunglasses",
+        c: "Accessories",
+        p: 299,
+        o: 149,
+        r: 4.4,
+        rv: 1220,
+        pop: 560,
+        i: "https://saivammsiecommerceproject.s3.ap-south-2.amazonaws.com/rayban+smart+glasses.jpg",
+        d: "Polarized lenses with 100% UV protection, AI Glasses for Men."
+    }
+];
+
+// GET API: return all products
+app.get('/api/products', (req, res) => {
+    res.json(products);
+});
+
+// GET API: return one product by ID
+app.get('/api/products/:id', (req, res) => {
+    const id = Number(req.params.id);
+
+    const product = products.find(p => p.id === id);
+
+    if (!product) {
+        return res.status(404).json({
+            message: "Product not found"
+        });
+    }
+
+    res.json(product);
+});
+
+// POST API: create an order in RDS
+app.post('/api/orders', async (req, res) => {
+    const { customer, items } = req.body;
+
+    // Validate customer and order details
+    if (
+        !customer ||
+        typeof customer.name !== 'string' ||
+        !customer.name.trim() ||
+        typeof customer.email !== 'string' ||
+        !customer.email.trim() ||
+        typeof customer.phone !== 'string' ||
+        !customer.phone.trim() ||
+        typeof customer.address !== 'string' ||
+        !customer.address.trim() ||
+        !Array.isArray(items) ||
+        items.length === 0 ||
+        items.some(item =>
+            !item ||
+            !Number.isInteger(Number(item.productId)) ||
+            !Number.isInteger(Number(item.quantity)) ||
+            Number(item.quantity) <= 0
+        )
+    ) {
+        return res.status(400).json({
+            message: "Invalid order details"
+        });
+    }
+
+    let connection;
+    let transactionStarted = false;
+
+    try {
+        connection = await db.getConnection();
+
+        await connection.beginTransaction();
+        transactionStarted = true;
+
+        // Split customer name
+        const nameParts = customer.name.trim().split(/\s+/);
+        const firstName = nameParts.shift();
+        const lastName = nameParts.join(' ');
+
+        // Save customer details
+        const [customerResult] = await connection.execute(
+            `INSERT INTO CUSTOMERS
+            (Firstname, Lastname, Email, PhoneNo, Address)
+            VALUES (?, ?, ?, ?, ?)`,
+            [
+                firstName,
+                lastName,
+                customer.email.trim(),
+                customer.phone.trim(),
+                customer.address.trim()
+            ]
+        );
+
+        // Retrieve product prices from RDS
+        const productIds = [
+            ...new Set(items.map(item => Number(item.productId)))
+        ];
+
+        const [dbProducts] = await connection.query(
+            `SELECT ProductId, ProductName, Price
+             FROM Products
+             WHERE ProductId IN (?) AND IsActive = TRUE`,
+            [productIds]
+        );
+
+        const productMap = new Map(
+            dbProducts.map(product => [
+                Number(product.ProductId),
+                product
+            ])
+        );
+
+        let total = 0;
+
+        // Prepare order items using database prices
+        const orderItems = items.map(item => {
+            const product = productMap.get(Number(item.productId));
+
+            if (!product) {
+                const error = new Error(
+                    `Product ${item.productId} not found`
+                );
+                error.statusCode = 400;
+                throw error;
+            }
+
+            const quantity = Number(item.quantity);
+            const price = Number(product.Price);
+
+            total += price * quantity;
+
+            return {
+                productId: product.ProductId,
+                name: product.ProductName,
+                quantity,
+                price
+            };
+        });
+
+        total = Number(total.toFixed(2));
+
+        // Save order
+        const [orderResult] = await connection.execute(
+            `INSERT INTO Orders
+            (CustomerId, TotalAmount, ShippingAddress)
+            VALUES (?, ?, ?)`,
+            [
+                customerResult.insertId,
+                total,
+                customer.address.trim()
+            ]
+        );
+
+        // Save individual order items
+        for (const item of orderItems) {
+            await connection.execute(
+                `INSERT INTO OrderItems
+                (OrderId, ProductId, ProductName, Quantity, UnitPrice)
+                VALUES (?, ?, ?, ?, ?)`,
+                [
+                    orderResult.insertId,
+                    item.productId,
+                    item.name,
+                    item.quantity,
+                    item.price
+                ]
+            );
+        }
+
+        // Commit transaction
+        await connection.commit();
+        transactionStarted = false;
+
+        res.status(201).json({
+            message: "Order created successfully",
+            order: {
+                id: orderResult.insertId,
+                orderNumber: `BLX-${orderResult.insertId}`,
+                total,
+                status: "Pending"
+            }
+        });
+
+    } catch (error) {
+        if (connection && transactionStarted) {
+            await connection.rollback();
+        }
+
+        console.error("Order error:", error);
+
+        res.status(error.statusCode || 500).json({
+            message: error.statusCode
+                ? error.message
+                : "Unable to create order"
+        });
+
+    } finally {
+        if (connection) {
+            connection.release();
+        }
+    }
+});
+
+// Start server
+app.listen(3001, () => {
+    console.log('Baraluxe server running on port 3001');
+});

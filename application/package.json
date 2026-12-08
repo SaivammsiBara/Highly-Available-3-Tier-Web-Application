@@ -1,0 +1,26 @@
+{
+  "name": "baraluxe",
+  "version": "1.0.0",
+  "description": "Three-tier e-commerce application built with Node.js, Express and AWS RDS",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [
+    "aws",
+    "nodejs",
+    "express",
+    "mysql",
+    "three-tier-architecture",
+    "auto-scaling"
+  ],
+  "author": "SaivammsiBara",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@aws-sdk/client-ssm": "^3.1184.0",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "mysql2": "^3.24.6"
+  }
+}
