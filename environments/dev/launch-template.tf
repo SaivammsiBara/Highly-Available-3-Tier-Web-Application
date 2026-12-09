@@ -80,10 +80,10 @@ resource "aws_launch_template" "app" {
     APP_DIR="/opt/baraluxe/app"
     REPO_DIR="/opt/baraluxe/repo"
 
-    echo "Cloning AWS-3-Tier-Infrastructure repository..."
+    echo "Cloning Highly-Available-3-Tier-Web-Application repository..."
 
     git clone --branch main --depth 1 \
-      https://github.com/SaivammsiBara/AWS-3-Tier-Infrastructure.git \
+      https://github.com/SaivammsiBara/Highly-Available-3-Tier-Web-Application.git \
       "$REPO_DIR"
 
     # 6. Verify application source
