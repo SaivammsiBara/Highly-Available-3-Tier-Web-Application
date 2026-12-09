@@ -35,3 +35,4 @@ override.tf.json
 # OS files
 .DS_Store
 Thumbs.db
+environments/dev/launch-template.tf.backup

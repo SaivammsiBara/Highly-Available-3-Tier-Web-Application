@@ -49,14 +49,16 @@ resource "aws_launch_template" "app" {
 
     echo "Starting Baraluxe bootstrap..."
 
-    # 1. Install dependencies
-    dnf install -y nodejs20 nodejs20-npm git mariadb105
+    # 1. Install required packages
+    dnf install -y nodejs20 nodejs20-npm git awscli-2
 
     # 2. Select Node.js 20
     alternatives --set node /usr/bin/node-20
 
+    echo "Checking installed versions..."
     node --version
     npm --version
+    git --version
     aws --version
 
     # 3. Create dedicated application user
@@ -66,21 +68,63 @@ resource "aws_launch_template" "app" {
         --shell /sbin/nologin baraluxe
     fi
 
-    # 4. Clone application
+    # 4. Start SSM Agent early
+    if systemctl list-unit-files | grep -q '^amazon-ssm-agent.service'; then
+      systemctl enable --now amazon-ssm-agent
+    else
+      echo "WARNING: Amazon SSM Agent service not found."
+    fi
+
+    # 5. Clone the existing infrastructure repository
+    # Only its application directory will be deployed.
     APP_DIR="/opt/baraluxe/app"
+    REPO_DIR="/opt/baraluxe/repo"
+
+    echo "Cloning AWS-3-Tier-Infrastructure repository..."
 
     git clone --branch main --depth 1 \
-      https://github.com/SaivammsiBara/High-availability-3-tier-Application.git \
-      "$APP_DIR"
+      https://github.com/SaivammsiBara/AWS-3-Tier-Infrastructure.git \
+      "$REPO_DIR"
 
-    # 5. Install production dependencies
-    cd "$APP_DIR"
-    npm ci --omit=dev
+    # 6. Verify application source
+    if [ ! -f "$REPO_DIR/application/package.json" ]; then
+      echo "ERROR: Application package.json not found."
+      exit 1
+    fi
 
-    # 6. Configure application ownership
+    if [ ! -f "$REPO_DIR/application/package-lock.json" ]; then
+      echo "ERROR: Application package-lock.json not found."
+      exit 1
+    fi
+
+    if [ ! -f "$REPO_DIR/application/scripts/migrate.js" ]; then
+      echo "ERROR: Database migration script not found."
+      exit 1
+    fi
+
+    # 7. Copy application files into runtime directory
+    mkdir -p "$APP_DIR"
+
+    cp -a "$REPO_DIR/application/." "$APP_DIR/"
+
+    # Remove temporary Git repository
+    rm -rf "$REPO_DIR"
+
+    echo "Application source copied successfully."
+
+    # 8. Configure application ownership
     chown -R baraluxe:baraluxe /opt/baraluxe
 
-    # 7. Retrieve database password from SSM
+    # 9. Install production dependencies
+    cd "$APP_DIR"
+
+    echo "Installing production dependencies..."
+
+    npm ci --omit=dev
+
+    # 10. Retrieve database password from AWS SSM
+    echo "Retrieving database password from Parameter Store..."
+
     DB_PASSWORD="$(aws ssm get-parameter \
       --name "/baraluxe/dev/DB_PASSWORD" \
       --with-decryption \
@@ -88,12 +132,14 @@ resource "aws_launch_template" "app" {
       --query "Parameter.Value" \
       --output text)"
 
-    if [ -z "$DB_PASSWORD" ]; then
-      echo "ERROR: Database password retrieval failed"
+    if [ -z "$DB_PASSWORD" ] || [ "$DB_PASSWORD" = "None" ]; then
+      echo "ERROR: Database password retrieval failed."
       exit 1
     fi
 
-    # 8. Create protected environment file
+    echo "Database password retrieved successfully."
+
+    # 11. Create protected application environment file
     install -d -o root -g baraluxe -m 0750 /etc/baraluxe
 
     printf 'DB_HOST=%s\nDB_USER=baraluxe_admin\nDB_NAME=BaraluxeDb\nDB_PASSWORD=%s\nDB_PORT=3306\nPORT=3001\nAWS_REGION=%s\n' \
@@ -107,7 +153,21 @@ resource "aws_launch_template" "app" {
 
     unset DB_PASSWORD
 
-    # 9. Create systemd service
+    # 12. Run database migrations before application startup
+    echo "Starting database migrations..."
+
+    runuser -u baraluxe -- /bin/bash -c '
+      set -Eeuo pipefail
+      set -a
+      source /etc/baraluxe/baraluxe.env
+      set +a
+      cd /opt/baraluxe/app
+      node scripts/migrate.js
+    '
+
+    echo "Database migrations completed successfully."
+
+    # 13. Create systemd application service
     cat > /etc/systemd/system/baraluxe.service <<'SERVICE'
     [Unit]
     Description=Baraluxe Node.js Application
@@ -128,16 +188,14 @@ resource "aws_launch_template" "app" {
     WantedBy=multi-user.target
     SERVICE
 
-    # 10. Start SSM Agent
-    if systemctl list-unit-files | grep -q '^amazon-ssm-agent.service'; then
-      systemctl enable --now amazon-ssm-agent
-    fi
-
-    # 11. Enable and start application
+    # 14. Enable and start application
     systemctl daemon-reload
     systemctl enable --now baraluxe
 
-    echo "Baraluxe bootstrap completed successfully"
+    echo "Baraluxe bootstrap completed successfully."
+    echo "Application service status:"
+    systemctl status baraluxe --no-pager || true
+
     EOF
   )
 

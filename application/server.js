@@ -6,7 +6,7 @@ const db = require('./db');
 
 const app = express();
 
-app.use(express.json());
+app.use(express.json({ limit: '100kb' }));
 
 // Homepage
 app.get('/', (req, res) => {
@@ -147,32 +147,82 @@ app.get('/api/products/:id', (req, res) => {
 
 // POST API: create an order in RDS
 app.post('/api/orders', async (req, res) => {
-    const { customer, items } = req.body;
+    const { customer, items } = req.body || {};
 
-    // Validate customer and order details
+    const MAX_ITEMS = 20;
+    const MAX_QUANTITY = 100;
+    const MAX_ORDER_TOTAL = 1000000;
+
+    // Validate customer details
     if (
         !customer ||
         typeof customer.name !== 'string' ||
         !customer.name.trim() ||
+        customer.name.trim().length > 100 ||
         typeof customer.email !== 'string' ||
-        !customer.email.trim() ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customer.email.trim()) ||
+        customer.email.trim().length > 254 ||
         typeof customer.phone !== 'string' ||
-        !customer.phone.trim() ||
+        !/^[0-9+\-\s()]{7,20}$/.test(customer.phone.trim()) ||
         typeof customer.address !== 'string' ||
         !customer.address.trim() ||
+        customer.address.trim().length > 500 ||
         !Array.isArray(items) ||
         items.length === 0 ||
-        items.some(item =>
-            !item ||
-            !Number.isInteger(Number(item.productId)) ||
-            !Number.isInteger(Number(item.quantity)) ||
-            Number(item.quantity) <= 0
-        )
+        items.length > MAX_ITEMS
     ) {
         return res.status(400).json({
-            message: "Invalid order details"
+            message: 'Invalid customer or order details'
         });
     }
+
+    // Validate order items
+    const normalizedItems = [];
+
+    for (const item of items) {
+        if (
+            !item ||
+            !Number.isSafeInteger(Number(item.productId)) ||
+            Number(item.productId) <= 0 ||
+            !Number.isSafeInteger(Number(item.quantity)) ||
+            Number(item.quantity) <= 0 ||
+            Number(item.quantity) > MAX_QUANTITY
+        ) {
+            return res.status(400).json({
+                message: 'Invalid product ID or quantity'
+            });
+        }
+
+        normalizedItems.push({
+            productId: Number(item.productId),
+            quantity: Number(item.quantity)
+        });
+    }
+
+    // Merge duplicate product IDs
+    const quantityMap = new Map();
+
+    for (const item of normalizedItems) {
+        const currentQuantity =
+            quantityMap.get(item.productId) || 0;
+
+        const newQuantity = currentQuantity + item.quantity;
+
+        if (newQuantity > MAX_QUANTITY) {
+            return res.status(400).json({
+                message: 'Maximum quantity per product is 100'
+            });
+        }
+
+        quantityMap.set(item.productId, newQuantity);
+    }
+
+    const orderItemsInput = [...quantityMap.entries()].map(
+        ([productId, quantity]) => ({
+            productId,
+            quantity
+        })
+    );
 
     let connection;
     let transactionStarted = false;
@@ -202,15 +252,16 @@ app.post('/api/orders', async (req, res) => {
             ]
         );
 
-        // Retrieve product prices from RDS
-        const productIds = [
-            ...new Set(items.map(item => Number(item.productId)))
-        ];
+        // Retrieve active products and prices from RDS
+        const productIds = orderItemsInput.map(
+            item => item.productId
+        );
 
         const [dbProducts] = await connection.query(
             `SELECT ProductId, ProductName, Price
              FROM Products
-             WHERE ProductId IN (?) AND IsActive = TRUE`,
+             WHERE ProductId IN (?) AND IsActive = TRUE
+             FOR UPDATE`,
             [productIds]
         );
 
@@ -224,31 +275,51 @@ app.post('/api/orders', async (req, res) => {
         let total = 0;
 
         // Prepare order items using database prices
-        const orderItems = items.map(item => {
-            const product = productMap.get(Number(item.productId));
+        const orderItems = orderItemsInput.map(item => {
+            const product = productMap.get(item.productId);
 
             if (!product) {
                 const error = new Error(
-                    `Product ${item.productId} not found`
+                    `Product ${item.productId} not found or inactive`
                 );
+
                 error.statusCode = 400;
                 throw error;
             }
 
-            const quantity = Number(item.quantity);
             const price = Number(product.Price);
 
-            total += price * quantity;
+            if (!Number.isFinite(price) || price < 0) {
+                throw new Error(
+                    'Invalid product price in database'
+                );
+            }
+
+            total += price * item.quantity;
 
             return {
-                productId: product.ProductId,
+                productId: Number(product.ProductId),
                 name: product.ProductName,
-                quantity,
+                quantity: item.quantity,
                 price
             };
         });
 
         total = Number(total.toFixed(2));
+
+        // Validate final order total
+        if (
+            !Number.isFinite(total) ||
+            total <= 0 ||
+            total > MAX_ORDER_TOTAL
+        ) {
+            const error = new Error(
+                'Order total is outside the permitted limit'
+            );
+
+            error.statusCode = 400;
+            throw error;
+        }
 
         // Save order
         const [orderResult] = await connection.execute(
@@ -282,30 +353,44 @@ app.post('/api/orders', async (req, res) => {
         await connection.commit();
         transactionStarted = false;
 
-        res.status(201).json({
-            message: "Order created successfully",
+        return res.status(201).json({
+            message: 'Order created successfully',
             order: {
                 id: orderResult.insertId,
                 orderNumber: `BLX-${orderResult.insertId}`,
                 total,
-                status: "Pending"
+                status: 'Pending'
             }
         });
 
     } catch (error) {
+        // Roll back failed transactions
         if (connection && transactionStarted) {
-            await connection.rollback();
+            try {
+                await connection.rollback();
+                console.log(
+                    'Transaction rolled back successfully.'
+                );
+            } catch (rollbackError) {
+                console.error(
+                    'Transaction rollback failed:',
+                    rollbackError
+                );
+            }
         }
 
-        console.error("Order error:", error);
+        console.error('Order error:', error);
 
-        res.status(error.statusCode || 500).json({
-            message: error.statusCode
-                ? error.message
-                : "Unable to create order"
-        });
+        if (!res.headersSent) {
+            return res.status(error.statusCode || 500).json({
+                message: error.statusCode
+                    ? error.message
+                    : 'Unable to create order'
+            });
+        }
 
     } finally {
+        // Always release the database connection
         if (connection) {
             connection.release();
         }
@@ -316,3 +401,4 @@ app.post('/api/orders', async (req, res) => {
 app.listen(3001, () => {
     console.log('Baraluxe server running on port 3001');
 });
+

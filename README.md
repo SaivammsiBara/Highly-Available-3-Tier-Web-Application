@@ -4,6 +4,14 @@
 
 A highly available, scalable 3-tier AWS infrastructure built using Terraform. The project demonstrates AWS networking, infrastructure automation, load balancing, compute scaling, managed databases, IAM security and application deployment.
 
+# Application Repository
+
+Source code deployed on this infrastructure:
+
+[View Application Source Code](https://github.com/SaivammsiBara/High-availability-3-tier-Application)
+
+
+
 ## 1. Project Overview
 
 This project provisions the cloud infrastructure for the Baraluxe e-commerce application using Terraform.
