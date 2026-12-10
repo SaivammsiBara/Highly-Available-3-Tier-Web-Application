@@ -51,45 +51,155 @@ EC2 instances retrieve the database password from AWS Systems Manager Parameter 
 
 ## Architecture
 
-```mermaid
 flowchart TB
-    U[Internet users] --> IGW[Internet Gateway]
-    IGW --> ALB[Public Application Load Balancer<br/>HTTP :80]
-    subgraph AWS[AWS Region: ap-southeast-1]
-      subgraph VPC[VPC: 10.6.0.0/16]
-        subgraph AZA[Availability Zone ap-southeast-1a]
-          PUBA[Public subnet<br/>10.6.0.0/24]
-          APPA[Private app subnet<br/>10.6.2.0/24]
-          DBA[Private DB subnet<br/>10.6.4.0/24]
-          NAT_A[NAT Gateway A]
-          EC2A[EC2 app instance<br/>Node.js :3001]
+    %% ===== INTERNET ENTRY =====
+    USERS(["🌐 Internet Users"])
+    IGW["Internet Gateway"]
+
+    USERS --> IGW
+
+    %% ===== MAIN ARCHITECTURE AND SUPPORTING SERVICES =====
+    subgraph CANVAS["BARALUXE — HIGHLY AVAILABLE 3-TIER AWS APPLICATION"]
+        direction LR
+
+        %% ===== VPC AREA =====
+        subgraph VPC["AWS VPC · 10.6.0.0/16 · ap-southeast-1"]
+            direction TB
+
+            ALB["⚖️ APPLICATION LOAD BALANCER<br/>Internet-facing · HTTP TCP 80<br/>SG-ALB"]
+
+            subgraph AZROW[" "]
+                direction LR
+
+                %% ===== AVAILABILITY ZONE A =====
+                subgraph AZA["AVAILABILITY ZONE · ap-southeast-1a"]
+                    direction TB
+
+                    subgraph PUBA["PUBLIC SUBNET · 10.6.0.0/24"]
+                        direction LR
+                        NATA["NAT Gateway A"]
+                        SGA["SG-ALB<br/>INBOUND<br/>TCP 80<br/>Source: 0.0.0.0/0"]
+                    end
+
+                    subgraph APPA["PRIVATE APP SUBNET · 10.6.2.0/24"]
+                        direction LR
+                        ECA["EC2 INSTANCE A<br/>Amazon Linux 2023<br/>Node.js / Express · :3001"]
+                        SAPP_A["SG-App<br/>INBOUND<br/>TCP 3001<br/>Source: SG-ALB"]
+                    end
+
+                    subgraph DBA["PRIVATE DB SUBNET · 10.6.4.0/24"]
+                        direction LR
+                        RDSA[("RDS MYSQL<br/>PRIMARY")]
+                        SRDS_A["SG-RDS<br/>INBOUND<br/>TCP 3306<br/>Source: SG-App"]
+                    end
+                end
+
+                %% ===== SHARED COMPUTE CONTROL =====
+                subgraph SHARED["SHARED APPLICATION CONTROL"]
+                    direction TB
+                    ASG{{"AUTO SCALING GROUP<br/>Baraluxe Application<br/>Min 2 · Desired 2 · Max 4"}}
+                    TARGET["TARGET GROUP<br/>HTTP TCP 3001<br/>Health check: /"]
+                    MULTIAZ["RDS MULTI-AZ<br/>AWS-managed replication<br/>and automatic failover"]
+                end
+
+                %% ===== AVAILABILITY ZONE B =====
+                subgraph AZB["AVAILABILITY ZONE · ap-southeast-1b"]
+                    direction TB
+
+                    subgraph PUBB["PUBLIC SUBNET · 10.6.1.0/24"]
+                        direction LR
+                        NATB["NAT Gateway B"]
+                        SGB["SG-ALB<br/>INBOUND<br/>TCP 80<br/>Source: 0.0.0.0/0"]
+                    end
+
+                    subgraph APPB["PRIVATE APP SUBNET · 10.6.3.0/24"]
+                        direction LR
+                        ECB["EC2 INSTANCE B<br/>Amazon Linux 2023<br/>Node.js / Express · :3001"]
+                        SAPP_B["SG-App<br/>INBOUND<br/>TCP 3001<br/>Source: SG-ALB"]
+                    end
+
+                    subgraph DBB["PRIVATE DB SUBNET · 10.6.5.0/24"]
+                        direction LR
+                        RDSB[("RDS MYSQL<br/>STANDBY")]
+                        SRDS_B["SG-RDS<br/>INBOUND<br/>TCP 3306<br/>Source: SG-App"]
+                    end
+                end
+            end
+
+            %% ===== TRAFFIC CONNECTIONS =====
+            IGW --> ALB
+            ALB --> TARGET
+            TARGET -->|"TCP 3001"| ECA
+            TARGET -->|"TCP 3001"| ECB
+
+            ASG -.->|"Manages"| ECA
+            ASG -.->|"Manages"| ECB
+
+            ECA -->|"MySQL TCP 3306"| RDSA
+            ECB -->|"MySQL TCP 3306"| RDSA
+            RDSA <-->|"Multi-AZ"| MULTIAZ
+            MULTIAZ <-->|"Standby"| RDSB
+
+            %% ===== OUTBOUND NETWORK PATHS =====
+            ECA -.->|"Outbound via NAT A"| NATA
+            ECB -.->|"Outbound via NAT B"| NATB
         end
-        subgraph AZB[Availability Zone ap-southeast-1b]
-          PUBB[Public subnet<br/>10.6.1.0/24]
-          APPB[Private app subnet<br/>10.6.3.0/24]
-          DBB[Private DB subnet<br/>10.6.5.0/24]
-          NAT_B[NAT Gateway B]
-          EC2B[EC2 app instance<br/>Node.js :3001]
+
+        %% ===== SUPPORTING SERVICES =====
+        subgraph SUPPORT["DEPLOYMENT & MANAGEMENT SERVICES"]
+            direction TB
+
+            GITHUB["🐙 GITHUB<br/>Baraluxe source repository<br/>Launch Template user data<br/>clones application"]
+
+            IAM["🔐 EC2 IAM INSTANCE ROLE<br/>AmazonSSMManagedInstanceCore<br/>Scoped Parameter Store permission"]
+
+            PARAM["🔑 SSM PARAMETER STORE<br/>/baraluxe/dev/DB_PASSWORD<br/>SecureString"]
+
+            SSM["🧰 AWS SYSTEMS MANAGER<br/>Session Manager<br/>No inbound SSH required"]
         end
-        ALB --> EC2A
-        ALB --> EC2B
-        EC2A -->|MySQL :3306| RDS[(RDS MySQL primary)]
-        EC2B -->|MySQL :3306| RDS
-        RDS -. Multi-AZ managed standby .-> STANDBY[(Standby in another AZ)]
-        PUBA --- NAT_A
-        PUBB --- NAT_B
-        EC2A --> NAT_A
-        EC2B --> NAT_B
-      end
-      SSM[Systems Manager Parameter Store<br/>SecureString]
-      IAM[EC2 instance role]
-      EC2A --> IAM
-      EC2B --> IAM
-      IAM -->|Read database secret| SSM
+
+        %% ===== MANAGEMENT CONNECTIONS =====
+        GITHUB -.->|"Git clone during bootstrap"| ASG
+        ECA -.->|"Instance profile"| IAM
+        ECB -.->|"Instance profile"| IAM
+        IAM -->|"GetParameter"| PARAM
+        IAM -->|"Managed instance access"| SSM
+        ECA -.->|"HTTPS 443 outbound"| SSM
+        ECB -.->|"HTTPS 443 outbound"| SSM
     end
-    GH[GitHub repository] -. Instance bootstrap clones application .-> EC2A
-    GH -. Instance bootstrap clones application .-> EC2B
-```
+
+    %% ===== STYLING =====
+    classDef public fill:#e8f5e9,stroke:#388e3c,color:#14532d,stroke-width:1.5px
+    classDef application fill:#e3f2fd,stroke:#1976d2,color:#0d47a1,stroke-width:1.5px
+    classDef database fill:#f3e5f5,stroke:#8e24aa,color:#4a148c,stroke-width:1.5px
+    classDef security fill:#fff3e0,stroke:#ef6c00,color:#7b341e
+    classDef shared fill:#fff8e1,stroke:#f9a825,color:#5d4037
+    classDef management fill:#fce4ec,stroke:#c2185b,color:#880e4f
+    classDef network fill:#ede7f6,stroke:#5e35b1,color:#311b92
+
+    class NATA,NATB public
+    class ECA,ECB application
+    class RDSA,RDSB,MULTIAZ database
+    class SGA,SGB,SAPP_A,SAPP_B,SRDS_A,SRDS_B security
+    class ASG,TARGET shared
+    class GITHUB,IAM,PARAM,SSM management
+    class ALB,IGW network
+
+    %% ===== CONTAINER STYLING =====
+    style CANVAS fill:#ffffff,stroke:#64748b,stroke-width:2px
+    style VPC fill:#ffffff,stroke:#2e7d32,stroke-width:3px
+    style AZROW fill:none,stroke:none
+    style AZA fill:#f8fbff,stroke:#1e88e5,stroke-width:2px,stroke-dasharray:6 4
+    style AZB fill:#f8fbff,stroke:#1e88e5,stroke-width:2px,stroke-dasharray:6 4
+    style PUBA fill:#e8f5e9,stroke:#43a047
+    style PUBB fill:#e8f5e9,stroke:#43a047
+    style APPA fill:#e3f2fd,stroke:#1976d2
+    style APPB fill:#e3f2fd,stroke:#1976d2
+    style DBA fill:#f3e5f5,stroke:#8e24aa
+    style DBB fill:#f3e5f5,stroke:#8e24aa
+    style SHARED fill:#fffdf5,stroke:#f9a825,stroke-width:1.5px
+    style SUPPORT fill:#fffafa,stroke:#c2185b,stroke-width:1.5px
+
 
 This is a logical architecture view. RDS Multi-AZ replication and failover are managed by AWS; the standby is not an application read target.
 
