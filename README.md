@@ -51,11 +51,7 @@ EC2 instances retrieve the database password from AWS Systems Manager Parameter 
 
 ## Architecture
 
-## Architecture
-
-## Architecture
-
-![Baraluxe — Highly Available 3-Tier AWS Architecture](docs/Baraluxe%20Highly%20Available%20AWS%20Architecture%20%281%29.png)
+![Baraluxe — Highly Available 3-Tier AWS Architecture](docs/architecture.png)
 
 This is a logical architecture view. RDS Multi-AZ replication and failover are managed by AWS; the standby is not an application read target.
 
