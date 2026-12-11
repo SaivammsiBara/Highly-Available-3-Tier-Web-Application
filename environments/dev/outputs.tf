@@ -1,33 +1,38 @@
 output "vpc_id" {
   description = "Singapore VPC ID"
-  value       = aws_vpc.main.id
+  value       = module.network.vpc_id
 }
 
 output "vpc_cidr" {
   description = "Singapore VPC CIDR"
-  value       = aws_vpc.main.cidr_block
+  value       = module.network.vpc_cidr
 }
 
 output "public_subnet_ids" {
   description = "Public subnet IDs"
-  value = [
-    aws_subnet.public_az1.id,
-    aws_subnet.public_az2.id
-  ]
+  value       = module.network.public_subnet_ids
 }
 
 output "app_private_subnet_ids" {
   description = "Application private subnet IDs"
-  value = [
-    aws_subnet.app_private_az1.id,
-    aws_subnet.app_private_az2.id
-  ]
+  value       = module.network.app_private_subnet_ids
 }
 
 output "db_private_subnet_ids" {
   description = "Database private subnet IDs"
-  value = [
-    aws_subnet.db_private_az1.id,
-    aws_subnet.db_private_az2.id
-  ]
+  value       = module.network.db_private_subnet_ids
+}
+output "alb_dns_name" {
+  description = "Application Load Balancer DNS name"
+  value       = module.compute.alb_dns_name
+}
+
+output "autoscaling_group_name" {
+  description = "Application Auto Scaling Group name"
+  value       = module.compute.autoscaling_group_name
+}
+
+output "target_group_arn" {
+  description = "Application target group ARN"
+  value       = module.compute.target_group_arn
 }
