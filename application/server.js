@@ -397,8 +397,83 @@ app.post('/api/orders', async (req, res) => {
     }
 });
 
+// Application liveness check
+app.get('/health', (req, res) => {
+    res.status(200).json({
+        status: 'healthy'
+    });
+});
+
+// Database readiness check
+app.get('/ready', async (req, res) => {
+    let connection;
+
+    try {
+        connection = await db.getConnection();
+        await connection.query('SELECT 1');
+
+        return res.status(200).json({
+            status: 'ready',
+            database: 'connected'
+        });
+
+    } catch (error) {
+        console.error('Readiness check failed:', error.message);
+
+        return res.status(503).json({
+            status: 'not ready',
+            database: 'unavailable'
+        });
+
+    } finally {
+        if (connection) {
+            connection.release();
+        }
+    }
+});
+
 // Start server
-app.listen(3001, () => {
+const server = app.listen(3001, () => {
     console.log('Baraluxe server running on port 3001');
 });
 
+// Graceful shutdown
+let shuttingDown = false;
+
+async function gracefulShutdown(signal) {
+    if (shuttingDown) return;
+
+    shuttingDown = true;
+
+    console.log(`${signal} received. Starting graceful shutdown...`);
+
+    // Stop accepting new connections and wait for ongoing requests.
+    server.close(async (error) => {
+        if (error) {
+            console.error('HTTP server shutdown error:', error);
+            process.exitCode = 1;
+        }
+
+        try {
+            await db.endPool();
+            console.log('Database connection pool closed.');
+        } catch (dbError) {
+            console.error('Database pool shutdown failed:', dbError);
+            process.exitCode = 1;
+        }
+
+        console.log('Baraluxe shutdown completed.');
+        process.exit();
+    });
+
+    // Force shutdown if requests do not finish within 25 seconds.
+    setTimeout(() => {
+        console.error('Graceful shutdown timed out. Forcing shutdown.');
+
+        server.closeAllConnections();
+        process.exit(1);
+    }, 25000).unref();
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
