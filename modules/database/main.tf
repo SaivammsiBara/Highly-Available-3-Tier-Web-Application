@@ -1,11 +1,34 @@
+# Generate a temporary database password
+ephemeral "random_password" "db" {
+  length           = 32
+  special          = false
+  upper            = true
+  lower            = true
+  numeric          = true
+  override_special = ""
+}
+# RDS Master Password - SSM Parameter Store
+resource "aws_ssm_parameter" "db_password" {
+  name        = "/baraluxe/dev/DB_PASSWORD"
+  description = "Baraluxe development database master password"
+
+  type = "SecureString"
+  tier = "Standard"
+
+  value_wo         = ephemeral.random_password.db.result
+  value_wo_version = var.db_password_version
+
+  tags = {
+    Name        = "${var.project_name}-DB-Password"
+    Project     = var.project_name
+    Environment = var.environment
+  }
+}
 # RDS Database Subnet Group
 resource "aws_db_subnet_group" "main" {
   name = "${lower(var.project_name)}-${var.environment}-db-subnet-group"
 
-  subnet_ids = [
-    aws_subnet.db_private_az1.id,
-    aws_subnet.db_private_az2.id
-  ]
+  subnet_ids = var.db_subnet_ids
 
   tags = {
     Name        = "${var.project_name}-DB-Subnet-Group"
@@ -33,7 +56,7 @@ resource "aws_db_instance" "main" {
   multi_az               = true
   publicly_accessible    = false
   db_subnet_group_name   = aws_db_subnet_group.main.name
-  vpc_security_group_ids = [aws_security_group.rds.id]
+  vpc_security_group_ids = [var.rds_security_group_id]
 
   backup_retention_period = 1
 

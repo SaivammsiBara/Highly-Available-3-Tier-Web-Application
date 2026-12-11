@@ -1,3 +1,62 @@
+# Application Load Balancer
+resource "aws_lb" "main" {
+  name               = "baraluxe-dev-alb"
+  internal           = false
+  load_balancer_type = "application"
+
+  security_groups = [
+    var.alb_security_group_id
+  ]
+
+  subnets = var.public_subnet_ids
+
+  enable_deletion_protection = false
+
+  tags = {
+    Name        = "${var.project_name}-ALB"
+    Project     = var.project_name
+    Environment = var.environment
+  }
+}
+
+# Application Target Group
+resource "aws_lb_target_group" "app" {
+  name        = "baraluxe-dev-app-tg"
+  port        = 3001
+  protocol    = "HTTP"
+  vpc_id      = var.vpc_id
+  target_type = "instance"
+
+  health_check {
+    enabled             = true
+    path                = "/health"
+    protocol            = "HTTP"
+    port                = "traffic-port"
+    matcher             = "200-399"
+    interval            = 30
+    timeout             = 5
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+  }
+
+  tags = {
+    Name        = "${var.project_name}-App-TG"
+    Project     = var.project_name
+    Environment = var.environment
+  }
+}
+
+# HTTP Listener
+resource "aws_lb_listener" "http" {
+  load_balancer_arn = aws_lb.main.arn
+  port              = 80
+  protocol          = "HTTP"
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.app.arn
+  }
+}
 
 # Latest Amazon Linux 2023 AMI
 data "aws_ami" "amazon_linux" {
@@ -33,11 +92,11 @@ resource "aws_launch_template" "app" {
   }
 
   vpc_security_group_ids = [
-    aws_security_group.app.id
+    var.app_security_group_id
   ]
 
   iam_instance_profile {
-    name = aws_iam_instance_profile.ec2_profile.name
+    name = var.instance_profile_name
   }
 
   # Baraluxe application bootstrap
@@ -75,8 +134,7 @@ resource "aws_launch_template" "app" {
       echo "WARNING: Amazon SSM Agent service not found."
     fi
 
-    # 5. Clone the existing infrastructure repository
-    # Only its application directory will be deployed.
+    # 5. Clone the application repository
     APP_DIR="/opt/baraluxe/app"
     REPO_DIR="/opt/baraluxe/repo"
 
@@ -122,38 +180,21 @@ resource "aws_launch_template" "app" {
 
     npm ci --omit=dev
 
-    # 10. Retrieve database password from AWS SSM
-    echo "Retrieving database password from Parameter Store..."
-
-    DB_PASSWORD="$(aws ssm get-parameter \
-      --name "/baraluxe/dev/DB_PASSWORD" \
-      --with-decryption \
-      --region "${var.aws_region}" \
-      --query "Parameter.Value" \
-      --output text)"
-
-    if [ -z "$DB_PASSWORD" ] || [ "$DB_PASSWORD" = "None" ]; then
-      echo "ERROR: Database password retrieval failed."
-      exit 1
-    fi
-
-    echo "Database password retrieved successfully."
-
-    # 11. Create protected application environment file
+    # 10. Create protected application environment file
+    # Database password is intentionally NOT stored in this file.
+    # application/db.js retrieves it directly from AWS SSM.
     install -d -o root -g baraluxe -m 0750 /etc/baraluxe
 
-    printf 'DB_HOST=%s\nDB_USER=baraluxe_admin\nDB_NAME=BaraluxeDb\nDB_PASSWORD=%s\nDB_PORT=3306\nPORT=3001\nAWS_REGION=%s\n' \
-      "${aws_db_instance.main.address}" \
-      "$DB_PASSWORD" \
+    printf 'DB_HOST=%s\nDB_USER=baraluxe_admin\nDB_NAME=BaraluxeDb\nDB_PORT=3306\nPORT=3001\nAWS_REGION=%s\n' \
+      "${var.db_address}" \
       "${var.aws_region}" \
       > /etc/baraluxe/baraluxe.env
 
     chmod 640 /etc/baraluxe/baraluxe.env
     chown root:baraluxe /etc/baraluxe/baraluxe.env
 
-    unset DB_PASSWORD
-
-    # 12. Run database migrations before application startup
+    # 11. Run database migrations before application startup
+    # db.js retrieves the password from SSM using the EC2 instance role.
     echo "Starting database migrations..."
 
     runuser -u baraluxe -- /bin/bash -c '
@@ -167,7 +208,7 @@ resource "aws_launch_template" "app" {
 
     echo "Database migrations completed successfully."
 
-    # 13. Create systemd application service
+    # 12. Create systemd application service
     cat > /etc/systemd/system/baraluxe.service <<'SERVICE'
     [Unit]
     Description=Baraluxe Node.js Application
@@ -188,7 +229,7 @@ resource "aws_launch_template" "app" {
     WantedBy=multi-user.target
     SERVICE
 
-    # 14. Enable and start application
+    # 13. Enable and start application
     systemctl daemon-reload
     systemctl enable --now baraluxe
 
@@ -211,5 +252,62 @@ resource "aws_launch_template" "app" {
 
   lifecycle {
     create_before_destroy = true
+  }
+}
+
+# Application Auto Scaling Group
+resource "aws_autoscaling_group" "app" {
+  name             = "${var.project_name}-${var.environment}-ASG"
+  min_size         = 2
+  desired_capacity = 2
+  max_size         = 4
+
+  vpc_zone_identifier = var.app_private_subnet_ids
+
+  target_group_arns = [
+    aws_lb_target_group.app.arn
+  ]
+
+  health_check_type         = "ELB"
+  health_check_grace_period = 300
+
+  launch_template {
+    id      = aws_launch_template.app.id
+    version = "$Latest"
+  }
+
+  tag {
+    key                 = "Name"
+    value               = "${var.project_name}-App-Server"
+    propagate_at_launch = true
+  }
+
+  tag {
+    key                 = "Environment"
+    value               = var.environment
+    propagate_at_launch = true
+  }
+
+  tag {
+    key                 = "Project"
+    value               = var.project_name
+    propagate_at_launch = true
+  }
+}
+
+# Auto Scaling Policy - CPU Target Tracking
+resource "aws_autoscaling_policy" "cpu_target_tracking" {
+  name                   = "Baraluxe-CPU-Target-Tracking"
+  policy_type            = "TargetTrackingScaling"
+  autoscaling_group_name = aws_autoscaling_group.app.name
+
+  estimated_instance_warmup = 300
+
+  target_tracking_configuration {
+    predefined_metric_specification {
+      predefined_metric_type = "ASGAverageCPUUtilization"
+    }
+
+    target_value = 60.0
   }
 }
