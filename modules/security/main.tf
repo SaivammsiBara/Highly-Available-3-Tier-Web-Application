@@ -3,7 +3,7 @@
 resource "aws_security_group" "alb" {
   name        = "Baraluxe-SG-ALB"
   description = "Allow HTTP traffic from the internet"
-  vpc_id      = aws_vpc.main.id
+  vpc_id      = var.vpc_id
 
   tags = {
     Name = "Baraluxe-SG-ALB"
@@ -33,7 +33,7 @@ resource "aws_vpc_security_group_egress_rule" "alb_to_app" {
 resource "aws_security_group" "app" {
   name        = "Baraluxe-SG-App"
   description = "Allow application traffic only from ALB"
-  vpc_id      = aws_vpc.main.id
+  vpc_id      = var.vpc_id
 
   tags = {
     Name = "Baraluxe-SG-App"
@@ -58,7 +58,7 @@ resource "aws_vpc_security_group_egress_rule" "app_all" {
 resource "aws_security_group" "rds" {
   name        = "Baraluxe-SG-RDS"
   description = "Allow MySQL traffic only from application servers"
-  vpc_id      = aws_vpc.main.id
+  vpc_id      = var.vpc_id
 
   tags = {
     Name = "Baraluxe-SG-RDS"
