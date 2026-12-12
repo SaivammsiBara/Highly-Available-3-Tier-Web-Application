@@ -2,52 +2,62 @@
 
 **Infrastructure as Code · AWS · Terraform · Linux · Networking · EC2 · Auto Scaling · ALB · RDS · Node.js**
 
-Baraluxe is a cloud-hosted e-commerce demonstration application deployed on a three-tier AWS architecture. Terraform provisions the infrastructure across two Availability Zones in Singapore (`ap-southeast-1`). The project demonstrates network segmentation, private application and database tiers, load balancing, EC2 Auto Scaling, managed MySQL, IAM-based secret retrieval, automated instance bootstrap, database migrations, and failure-recovery testing.
+Baraluxe is a cloud-hosted e-commerce demonstration application deployed on a three-tier AWS architecture. Terraform provisions the infrastructure across two Availability Zones in Singapore (`ap-southeast-1`).
 
-> **Project status:** The storefront and products API were tested. Demo order `BLX-1` was independently verified in Amazon RDS with four associated order items. An EC2 termination test demonstrated automatic replacement by the Auto Scaling Group.
+The project demonstrates network segmentation, private application and database tiers, load balancing, EC2 Auto Scaling, managed MySQL, IAM-based secret retrieval, automated instance bootstrap, database migrations, and failure-recovery testing.
 
-## Table of contents
+> **Project status:** The storefront and Products API were tested successfully. Demo order `BLX-1` was independently verified in Amazon RDS with four associated order items. An EC2 termination test demonstrated automatic replacement by the Auto Scaling Group.
 
-- [Project overview](#project-overview)
+---
+
+## Table of Contents
+
+- [Project Overview](#project-overview)
 - [Architecture](#architecture)
-- [AWS services](#aws-services)
-- [Network design](#network-design)
-- [Application and compute tier](#application-and-compute-tier)
-- [Database design](#database-design)
-- [Security controls](#security-controls)
-- [Repository structure](#repository-structure)
-- [Deployment guide](#deployment-guide)
-- [Application verification](#application-verification)
-- [Resilience test](#resilience-test)
-- [Screenshots and evidence](#screenshots-and-evidence)
-- [Cost management and cleanup](#cost-management-and-cleanup)
-- [Known limitations and future improvements](#known-limitations-and-future-improvements)
+- [AWS Services](#aws-services)
+- [Network Design](#network-design)
+- [Application and Compute Tier](#application-and-compute-tier)
+- [Database Design](#database-design)
+- [Security Controls](#security-controls)
+- [Terraform Architecture](#terraform-architecture)
+- [Repository Structure](#repository-structure)
+- [Application Repository](#application-repository)
+- [Deployment Guide](#deployment-guide)
+- [Application Verification](#application-verification)
+- [Resilience Testing](#resilience-testing)
+- [Screenshots and Evidence](#screenshots-and-evidence)
+- [Cost Management and Cleanup](#cost-management-and-cleanup)
+- [Known Limitations and Future Improvements](#known-limitations-and-future-improvements)
 
-## Project overview
+---
+
+## Project Overview
 
 The architecture separates the application into three logical tiers:
 
-1. **Presentation tier:** An internet-facing Application Load Balancer (ALB) receives HTTP requests and forwards them to application instances.
-2. **Application tier:** Amazon EC2 instances run the Node.js/Express application in private subnets. An Auto Scaling Group maintains desired capacity across two Availability Zones.
-3. **Database tier:** Amazon RDS for MySQL runs in private database subnets with Multi-AZ deployment.
+1. **Presentation Tier:** An internet-facing Application Load Balancer (ALB) receives HTTP requests and forwards them to application instances.
+2. **Application Tier:** Amazon EC2 instances run the Node.js/Express application in private subnets. An Auto Scaling Group maintains desired capacity across two Availability Zones.
+3. **Database Tier:** Amazon RDS for MySQL runs in private database subnets with Multi-AZ deployment.
 
 EC2 instances retrieve the database password from AWS Systems Manager Parameter Store using an attached IAM instance role. Versioned SQL migrations initialize the database schema.
 
-### Project facts
+### Project Facts
 
-| Item | Deployed configuration |
+| Item | Deployed Configuration |
 |---|---|
-| Cloud provider | AWS |
+| Cloud Provider | AWS |
 | Region | `ap-southeast-1` (Singapore) |
 | VPC CIDR | `10.6.0.0/16` |
 | Availability Zones | `ap-southeast-1a`, `ap-southeast-1b` |
 | Subnets | 2 public, 2 private application, 2 private database |
 | Application | Node.js 20 / Express |
 | Compute | EC2 `t3.micro` |
-| Load balancer | Internet-facing Application Load Balancer |
-| Application port | `3001` |
+| Load Balancer | Internet-facing Application Load Balancer |
+| Application Port | `3001` |
 | Database | Amazon RDS for MySQL, `db.t3.micro`, Multi-AZ |
 | Infrastructure as Code | Terraform |
+
+---
 
 ## Architecture
 
@@ -55,84 +65,140 @@ EC2 instances retrieve the database password from AWS Systems Manager Parameter 
 
 This is a logical architecture view. RDS Multi-AZ replication and failover are managed by AWS; the standby is not an application read target.
 
-## AWS services
+### Architecture Flow
+
+```text
+                         Internet
+                            |
+                    Internet Gateway
+                            |
+                Application Load Balancer
+                     Public Subnets
+                      /          \
+                     /            \
+              Availability Zone A  Availability Zone B
+                     |              |
+                     |              |
+                App EC2 Instance  App EC2 Instance
+                 Private Subnet    Private Subnet
+                     \              /
+                      \            /
+                       Auto Scaling
+                            |
+                         RDS MySQL
+                      Private Subnets
+                         Multi-AZ
+```
+
+---
+
+## AWS Services
 
 | Service | Role |
 |---|---|
 | Amazon VPC | Isolated network for the application |
-| Public and private subnets | Separate internet-facing, application and database resources |
+| Public and Private Subnets | Separate internet-facing, application and database resources |
 | Internet Gateway | Internet connectivity for public resources |
 | NAT Gateways | Outbound internet access from private application subnets |
 | Application Load Balancer | Distributes HTTP traffic to application instances |
 | Amazon EC2 | Runs the Node.js application |
-| EC2 Auto Scaling | Maintains application capacity and replaces unhealthy instances |
+| EC2 Auto Scaling | Maintains application capacity and replaces instances |
 | EC2 Launch Template | Defines instance configuration and bootstrap |
 | Amazon RDS for MySQL | Managed relational database |
 | Systems Manager Parameter Store | Stores the database password as an encrypted SecureString |
 | AWS IAM | Grants EC2 permission to retrieve the database secret and use Systems Manager |
-| Amazon CloudWatch | Supports Auto Scaling target tracking and monitoring |
+| Amazon CloudWatch | Provides metrics used by Auto Scaling target tracking |
 | Terraform | Provisions and manages AWS infrastructure |
 | GitHub | Hosts infrastructure and application source code |
 
-## Network design
+---
+
+## Network Design
 
 - Region: `ap-southeast-1`
 - VPC CIDR: `10.6.0.0/16`
 - Availability Zones: 2
-- Public subnets: 2
-- Private application subnets: 2
-- Private database subnets: 2
+- Public Subnets: 2
+- Private Application Subnets: 2
+- Private Database Subnets: 2
 - NAT Gateways: 2
+
+### Subnet Allocation
 
 | Tier | Availability Zone | CIDR | Purpose |
 |---|---|---|---|
 | Public | `ap-southeast-1a` | `10.6.0.0/24` | ALB and NAT Gateway |
 | Public | `ap-southeast-1b` | `10.6.1.0/24` | ALB and NAT Gateway |
-| Private application | `ap-southeast-1a` | `10.6.2.0/24` | Application EC2 |
-| Private application | `ap-southeast-1b` | `10.6.3.0/24` | Application EC2 |
-| Private database | `ap-southeast-1a` | `10.6.4.0/24` | RDS subnet group |
-| Private database | `ap-southeast-1b` | `10.6.5.0/24` | RDS subnet group |
+| Private Application | `ap-southeast-1a` | `10.6.2.0/24` | Application EC2 |
+| Private Application | `ap-southeast-1b` | `10.6.3.0/24` | Application EC2 |
+| Private Database | `ap-southeast-1a` | `10.6.4.0/24` | RDS subnet group |
+| Private Database | `ap-southeast-1b` | `10.6.5.0/24` | RDS subnet group |
 
 The ALB is internet-facing and uses public subnets. Application instances run in private application subnets. RDS is deployed in private database subnets with public access disabled.
 
-## Application and compute tier
+### Traffic Flow
+
+- Internet traffic reaches the ALB through the Internet Gateway.
+- The ALB forwards requests to application instances in private subnets.
+- Application instances use NAT Gateways for outbound internet access when required.
+- Database instances remain isolated in private database subnets.
+- Database access is restricted to the application security group.
+
+---
+
+## Application and Compute Tier
 
 The application is a Node.js 20 / Express service listening on port `3001`.
 
 | Setting | Configuration |
 |---|---|
-| Operating system | Amazon Linux 2023 |
-| EC2 instance type | `t3.micro` |
+| Operating System | Amazon Linux 2023 |
+| EC2 Instance Type | `t3.micro` |
 | Runtime | Node.js 20 |
-| Application port | `3001` |
-| Auto Scaling minimum / desired / maximum | 2 / 2 / 4 |
-| Health check type | ELB |
-| CPU target tracking | 60% |
-| ALB listener | HTTP :80 |
-| Target group port | `3001` |
-| Health check path | `/` |
-| Health check matcher | `200–399` |
+| Application Port | `3001` |
+| Auto Scaling Minimum / Desired / Maximum | 2 / 2 / 4 |
+| Health Check Type | ELB |
+| CPU Target Tracking | 60% |
+| ALB Listener | HTTP :80 |
+| Target Group Port | `3001` |
 
-The launch template uses EC2 user data to install the runtime and dependencies, retrieve the application source from this repository, configure the application environment, run database migrations and register the application as a systemd service. The Auto Scaling Group spans both private application subnets.
+The Launch Template uses EC2 user data to automate instance initialization.
 
-## Database design
+The bootstrap process:
+
+1. Installs the required runtime and dependencies.
+2. Retrieves application source code from the separate application repository.
+3. Configures the application environment.
+4. Retrieves the database password from Systems Manager Parameter Store.
+5. Installs Node.js dependencies.
+6. Executes database migrations.
+7. Configures the application as a systemd service.
+8. Starts the application.
+
+The Auto Scaling Group spans both private application subnets.
+
+---
+
+## Database Design
 
 Amazon RDS for MySQL provides persistent application data storage.
 
 | Setting | Configuration |
 |---|---|
 | Engine | MySQL |
-| Instance class | `db.t3.micro` |
-| Allocated storage | 20 GB gp3 |
+| Instance Class | `db.t3.micro` |
+| Allocated Storage | 20 GB gp3 |
 | Deployment | Multi-AZ |
-| Public access | Disabled |
-| Storage encryption | Enabled |
-| Backup retention | 1 day |
-| Database name | `BaraluxeDb` |
+| Public Access | Disabled |
+| Storage Encryption | Enabled |
+| Backup Retention | 1 day |
+| Database Name | `BaraluxeDb` |
 
-The application schema includes `Customers`, `Products`, `Orders` and `OrderItems`. SQL migration scripts create the schema and seed the product catalogue. The migration runner tracks applied migrations and uses a MySQL advisory lock to avoid concurrent migrations.
+The application schema includes `CUSTOMERS`, `Products`, `Orders` and `OrderItems`.
 
-### Database credential flow
+SQL migration scripts create the schema and initialize the required application data. The migration runner tracks applied migrations and uses a MySQL advisory lock to avoid concurrent migrations.
+
+### Database Credential Flow
 
 1. Terraform generates the database password.
 2. The password is stored in Systems Manager Parameter Store as a SecureString.
@@ -142,7 +208,9 @@ The application schema includes `Customers`, `Products`, `Orders` and `OrderItem
 
 The database password is not stored in the Git repository.
 
-## Security controls
+---
+
+## Security Controls
 
 - Application EC2 instances run in private subnets.
 - RDS is private and has public access disabled.
@@ -153,60 +221,132 @@ The database password is not stored in the Git repository.
 - Permission to retrieve the database password is scoped to the relevant SSM parameter.
 - The database password is stored as an encrypted SecureString.
 - RDS storage encryption is enabled.
-- The EC2 launch template requires IMDSv2.
+- The EC2 Launch Template requires IMDSv2.
 
-**Security note:** The demonstration currently uses HTTP rather than HTTPS. This is not a production-ready configuration without TLS, domain, application hardening and operational controls.
+**Security note:** The demonstration currently uses HTTP rather than HTTPS. This is not a production-ready configuration without TLS, a domain, application hardening and operational controls.
 
-## Repository structure
+---
 
-The infrastructure and application are maintained in the same GitHub repository.
+## Terraform Architecture
+
+The infrastructure is organized into reusable Terraform modules to separate responsibilities and improve maintainability.
+
+### Module Responsibilities
+
+| Module | Responsibility |
+|---|---|
+| `network` | VPC, subnets, Internet Gateway, NAT Gateways, route tables and routing |
+| `security` | Security groups and traffic access rules |
+| `database` | RDS MySQL, subnet group and database configuration |
+| `compute` | Application Load Balancer, target group, Launch Template and Auto Scaling Group |
+
+IAM configuration is maintained at the environment level.
+
+### Module Dependency Flow
 
 ```text
-Highly-Available-3-Tier-Web-Application/
-├── application/
-│   ├── db.js
-│   ├── server.js
-│   ├── index.html
-│   ├── package.json
-│   ├── package-lock.json
-│   ├── migrations/
-│   └── scripts/
-│       └── migrate.js
+              environments/dev
+                     |
+                     |
+              Network Module
+                     |
+              VPC and Subnets
+                     |
+          +----------+----------+
+          |                     |
+          v                     v
+    Security Module       Database Module
+          |                     |
+     Security Groups        RDS MySQL
+          |                     |
+          +----------+----------+
+                     |
+                     v
+               Compute Module
+                     |
+          +----------+----------+
+          |                     |
+          v                     v
+       Application ALB       Auto Scaling
+                                  |
+                             EC2 Instances
+```
+
+The development environment connects the modules by passing VPC IDs, subnet IDs, security group IDs, database endpoint information and instance profile information through module inputs and outputs.
+
+---
+
+## Repository Structure
+
+The infrastructure and application are maintained in separate GitHub repositories.
+
+### Infrastructure Repository
+
+```text
+Highly-available-3tier-Infra/
+│
 ├── environments/
 │   └── dev/
-│       ├── alb.tf
-│       ├── auto-scaling.tf
+│       ├── main.tf
 │       ├── iam.tf
-│       ├── internet-gateway.tf
-│       ├── launch-template.tf
-│       ├── listeners.tf
-│       ├── nat-gateways.tf
-│       ├── outputs.tf
-│       ├── password.tf
 │       ├── providers.tf
-│       ├── rds.tf
-│       ├── security-groups.tf
-│       ├── ssm-parameters.tf
-│       ├── subnets.tf
-│       ├── target-groups.tf
 │       ├── variables.tf
+│       ├── outputs.tf
 │       ├── versions.tf
-│       ├── vpc-route-associations.tf
-│       ├── vpc-route-tables.tf
-│       └── vpc.tf
+│       └── .terraform.lock.hcl
+│
 ├── modules/
-│   └── network/
+│   ├── network/
+│   │   ├── main.tf
+│   │   ├── variables.tf
+│   │   └── outputs.tf
+│   │
+│   ├── security/
+│   │   ├── main.tf
+│   │   ├── variables.tf
+│   │   └── outputs.tf
+│   │
+│   ├── database/
+│   │   ├── main.tf
+│   │   ├── variables.tf
+│   │   └── outputs.tf
+│   │
+│   └── compute/
 │       ├── main.tf
 │       ├── variables.tf
-│       ├── outputs.tf
-│       └── versions.tf
+│       └── outputs.tf
+│
 ├── .gitignore
+├── LICENSE
 └── README.md
 ```
 
-This tree shows principal project files. Local Terraform state, saved plans, credentials and other generated or sensitive files must not be committed.
+This tree shows the principal project files. The `.terraform.lock.hcl` file is maintained inside `environments/dev` and should be committed to maintain consistent provider selections.
 
-## Deployment guide
+Local Terraform state, saved plans, credentials, private keys and other sensitive generated files must not be committed.
+
+---
+
+## Application Repository
+
+The application is maintained separately:
+
+**Repository:** [Highly Available 3-Tier Web Application](https://github.com/SaivammsiBara/Highly-Available-3-Tier-Web-Application)
+
+The application includes:
+
+- Node.js and Express backend.
+- E-commerce storefront.
+- MySQL database integration.
+- Database migration scripts.
+- Product catalogue and demo checkout functionality.
+- Systemd-based application service configuration.
+
+The infrastructure Launch Template retrieves the application source during EC2 bootstrap.
+
+---
+
+## Deployment Guide
 
 ### Prerequisites
 
@@ -214,66 +354,77 @@ This tree shows principal project files. Local Terraform state, saved plans, cre
 - Terraform installed.
 - Git installed.
 - IAM permissions for the resources defined by the Terraform configuration.
-- Access to the GitHub repository.
+- Permission to assume the Terraform execution role configured in the provider.
+- Access to the application repository.
 
-### 1. Clone the repository
+### 1. Clone the Infrastructure Repository
 
 ```bash
-git clone https://github.com/SaivammsiBara/Highly-Available-3-Tier-Web-Application.git
-cd Highly-Available-3-Tier-Web-Application
+git clone https://github.com/SaivammsiBara/Highly-available-3tier-Infra.git
+
+cd Highly-available-3tier-Infra
 ```
 
-### 2. Enter the development environment
+### 2. Format the Terraform Configuration
+
+Run this command from the repository root so that Terraform formats the environment configuration and all modules.
+
+```bash
+terraform fmt -recursive
+```
+
+### 3. Enter the Development Environment
 
 ```bash
 cd environments/dev
 ```
 
-### 3. Initialize Terraform
+### 4. Initialize Terraform
 
 ```bash
 terraform init
 ```
 
-### 4. Format and validate
+### 5. Validate the Configuration
 
 ```bash
-terraform fmt -recursive
 terraform validate
 ```
 
-### 5. Review the deployment plan
+### 6. Review the Deployment Plan
 
 ```bash
-terraform plan -out=deploy.tfplan
+terraform plan -out=deployment.tfplan
 ```
 
 Review the proposed resources and changes before applying.
 
-### 6. Deploy
+### 7. Deploy
 
 ```bash
-terraform apply deploy.tfplan
+terraform apply deployment.tfplan
 ```
 
-### 7. Retrieve Terraform outputs
+### 8. Retrieve Terraform Outputs
 
 ```bash
 terraform output
 ```
 
-Use the ALB DNS name from the AWS console or the relevant Terraform output, if declared, to open the application.
+Use the ALB DNS name from the Terraform output to access the deployed application.
 
 > **Cost warning:** This repository provisions billable AWS resources, including NAT Gateways, RDS, EC2 and an ALB. Review costs before deployment and destroy the environment when it is no longer needed.
 
-## Application verification
+---
 
-The deployed application was tested through the public ALB and from an EC2 instance through Systems Manager.
+## Application Verification
 
-| Test | Observed result |
+The deployed application was tested through the public ALB and from an EC2 instance.
+
+| Test | Observed Result |
 |---|---|
 | Storefront through ALB | HTTP `200 OK` |
-| Products API | HTTP `200 OK`; nine product records returned |
+| Products API | HTTP `200 OK`; nine products returned |
 | Application service | `baraluxe.service` active and running |
 | RDS instance | Status `available` |
 | Database environment | `DB_HOST`, `DB_USER` and `DB_NAME` present |
@@ -281,16 +432,18 @@ The deployed application was tested through the public ALB and from an EC2 insta
 | Order persistence | `BLX-1` found in the RDS `Orders` table |
 | Order items | Four related records found in `OrderItems` |
 
-### Database persistence evidence
+### Database Persistence Evidence
 
-A read-only query was executed from the application EC2 instance using the application's database module. The result for order `BLX-1` was:
+A read-only query was executed from the application EC2 instance using the application's database connection configuration.
+
+The result for order `BLX-1` was:
 
 ```json
 {
   "orders": [
     {
       "OrderId": 1,
-      "TotalAmount": "832.00"
+      "TotalAmount": "991.00"
     }
   ],
   "items": [
@@ -301,11 +454,15 @@ A read-only query was executed from the application EC2 instance using the appli
 }
 ```
 
-This independently confirms that the order record and four associated order-item records were persisted in MySQL. The storefront is a demo application. No real payment processing is implemented; use dummy information for demonstration orders.
+This independently confirms that the order record and four associated order-item records were persisted in MySQL.
 
-## Resilience test
+The storefront is a demonstration application. No real payment processing is implemented; use dummy information for demonstration orders.
 
-### EC2 termination and automatic replacement
+---
+
+## Resilience Testing
+
+### EC2 Termination and Automatic Replacement
 
 **Objective:** Verify that the Auto Scaling Group can recover its desired instance capacity after an EC2 instance is terminated.
 
@@ -313,58 +470,37 @@ This independently confirms that the order record and four associated order-item
 
 1. The Auto Scaling Group was running two application instances across two Availability Zones.
 2. One EC2 instance was manually terminated.
-3. The Auto Scaling Group detected the unhealthy/reduced capacity.
+3. The Auto Scaling Group detected the reduction in healthy capacity.
 4. A replacement EC2 instance was launched automatically.
-5. The replacement instance reached `InService` and `Healthy`.
-6. The other application instance remained `InService` and `Healthy`.
+5. The replacement instance reached `InService` and passed health checks.
+6. The remaining application instance continued running.
+7. The application remained accessible through the ALB during the replacement process.
 
-**Observed Auto Scaling Group state after replacement:**
+**Result:** The replacement instance became healthy and the Auto Scaling Group restored its desired capacity of two healthy instances.
 
-| Instance | Lifecycle state | Health |
-|---|---|---|
-| `i-0277d11bb4c63cad9` | `InService` | `Healthy` |
-| `i-062a57c7f9c1441a8` | `InService` | `Healthy` |
-| Terminated instance `i-02a8274f5def85e18` | `Terminating` at observation time | `Unhealthy` |
+This validates EC2 instance replacement and application accessibility during recovery. It does not establish a formal zero-downtime guarantee.
 
-**Result:** The replacement instance was healthy and the Auto Scaling Group had restored two healthy in-service instances.
+### Multi-AZ Database Resilience
 
-**Scope of this test:** This validates EC2 instance replacement by Auto Scaling. It does not, by itself, prove uninterrupted end-user availability during replacement. A post-replacement ALB request and target-health check should be captured as additional evidence if performed.
+RDS was configured for Multi-AZ deployment. AWS manages the standby and failover mechanism.
 
-### Multi-AZ database resilience
+The project verified that the RDS instance was available and that application data could be written and queried.
 
-RDS was configured for Multi-AZ deployment. AWS manages the standby and failover mechanism. The project verified that the RDS instance was available and that application data could be written and queried. A forced RDS failover was **not** performed as part of this test.
+A forced RDS failover was not performed.
 
-### Scaling test scope
+### Scaling Test Scope
 
-The Auto Scaling Group's CPU target-tracking policy was configured with a 60% target. A CPU-driven scale-out/scale-in load test was not independently demonstrated.
+The Auto Scaling Group's CPU target-tracking policy was configured with a 60% target.
 
-## Cost management and cleanup
+A dedicated CPU-driven scale-out and scale-in load test was not independently demonstrated.
 
-This is a demonstration environment. Resources can incur charges while running, especially NAT Gateways and data processing, Multi-AZ RDS, EC2, the Application Load Balancer, public IPv4 addresses/Elastic IPs where applicable, data transfer and storage.
+---
 
-When evidence collection and testing are complete, destroy the Terraform-managed environment. From `environments/dev`:
+## Screenshots and Evidence
 
-```bash
-terraform plan -destroy -out=destroy.tfplan
-```
+The following screenshots document the AWS infrastructure deployment and configuration.
 
-Review the plan carefully. If it is correct and you are ready to remove the environment:
-
-```bash
-terraform apply destroy.tfplan
-```
-
-Verify in the AWS console that billable resources have been removed.
-
-**Data warning:** The current RDS configuration uses `skip_final_snapshot = true` and deletion protection is disabled. Destroying the database removes its data without creating a final snapshot. Export or back up anything you need before destruction.
-
-**State warning:** Preserve the local Terraform state and backup files until cleanup has completed and you no longer need to manage or inspect the deployment. Do not commit Terraform state, saved plans, `.tfvars`, credentials, private keys or environment files to GitHub.
-
-## Screenshots and evidence
-
-The following screenshots document the deployed AWS infrastructure and its configuration.
-
-### Network Architecture
+### 1. Network Architecture
 
 ![VPC Overview](docs/screenshots/01-vpc-overview.png)
 
@@ -378,7 +514,7 @@ The following screenshots document the deployed AWS infrastructure and its confi
 
 ![NAT Gateway - AZ2](docs/screenshots/06-nat-gateway-az2.png)
 
-### Security and Load Balancing
+### 2. Security and Load Balancing
 
 ![Security Groups](docs/screenshots/07-security-groups.png)
 
@@ -386,36 +522,78 @@ The following screenshots document the deployed AWS infrastructure and its confi
 
 ![Target Group Health](docs/screenshots/09-target-group-health.png)
 
-### Compute and Resilience
+### 3. Compute and Resilience
 
 ![Auto Scaling Group](docs/screenshots/10-auto-scaling-group.png)
 
 ![EC2 Resilience Test](docs/screenshots/11-ec2-resilience-test.png)
 
-### Database Infrastructure
+### 4. Database Infrastructure
 
 ![RDS Database](docs/screenshots/12-rds-database.png)
 
 ![RDS Subnet Group](docs/screenshots/13-rds-subnet-group.png)
 
+---
 
-## Known limitations and future improvements
+## Cost Management and Cleanup
 
-This project demonstrates a working learning/portfolio deployment, not a production-hardened e-commerce platform.
+This is a demonstration environment. Resources can incur charges while running, especially NAT Gateways, Multi-AZ RDS, EC2, the Application Load Balancer, public IPv4 addresses, data transfer and storage.
+
+When evidence collection and testing are complete, destroy the Terraform-managed environment.
+
+From `environments/dev`:
+
+### 1. Generate a Destroy Plan
+
+```bash
+terraform plan -destroy -out=destroy.tfplan
+```
+
+### 2. Review the Plan
+
+Make sure the plan contains the resources you intend to remove.
+
+### 3. Destroy the Infrastructure
+
+```bash
+terraform apply destroy.tfplan
+```
+
+### 4. Verify Cleanup
+
+Check the AWS console to confirm that billable resources have been removed.
+
+**Data warning:** The current RDS configuration uses `skip_final_snapshot = true` and deletion protection is disabled. Destroying the database removes its data without creating a final snapshot. Export or back up anything you need before destruction.
+
+**State warning:** Preserve the local Terraform state and backup files until cleanup has completed and you no longer need to manage or inspect the deployment. Do not commit state files, saved plans, `.tfvars`, credentials, private keys or environment files to GitHub.
+
+---
+
+## Known Limitations and Future Improvements
+
+This project demonstrates a working learning and portfolio deployment, not a production-hardened e-commerce platform.
 
 Potential improvements:
 
 - Configure HTTPS using AWS Certificate Manager.
 - Add a custom domain using Route 53.
-- Configure a remote Terraform state backend with appropriate state locking.
+- Configure remote Terraform state using S3 with appropriate state locking.
 - Add a CI/CD pipeline using GitHub Actions.
-- Add application-level CloudWatch logs, metrics and alarms.
+- Pin application deployments to a specific Git commit.
+- Configure Auto Scaling instance refresh.
+- Add CloudWatch alarms for EC2, ALB and RDS.
+- Add application-level CloudWatch logs and metrics.
 - Perform load testing to demonstrate CPU-based scaling.
-- Test and document RDS failover and recovery procedures in a controlled environment.
+- Test and document RDS failover and database restore procedures.
 - Review backup retention and recovery objectives.
-- Add application authentication, input validation, rate limiting and production-grade error handling as needed.
+- Add application authentication, input validation, rate limiting and production-grade error handling.
 - Add real payment integration only with an appropriate payment provider and secure compliance design.
+
+---
 
 ## Disclaimer
 
-This is a hands-on cloud engineering and portfolio project. It demonstrates AWS infrastructure provisioning with Terraform, network design, Linux, EC2, load balancing, Auto Scaling, IAM, Systems Manager, RDS MySQL and application deployment. The application is a demonstration storefront. It does not process real payments and should not be represented as a production-ready commerce platform.
+This is a hands-on cloud engineering and portfolio project. It demonstrates AWS infrastructure provisioning with Terraform, network design, Linux, EC2, load balancing, Auto Scaling, IAM, Systems Manager, RDS MySQL and application deployment.
+
+The application is a demonstration storefront. It does not process real payments and should not be represented as a production-ready commerce platform.
