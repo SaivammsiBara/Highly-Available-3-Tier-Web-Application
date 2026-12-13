@@ -28,3 +28,9 @@ jobs:
 
       - name: Check Terraform formatting
         run: terraform fmt -check -recursive
+
+      - name: Initialize Terraform
+        run: terraform -chdir=environments/dev init -backend=false -input=false
+
+      - name: Validate Terraform configuration
+        run: terraform -chdir=environments/dev validate
