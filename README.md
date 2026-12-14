@@ -21,7 +21,6 @@ The project demonstrates network segmentation, private application and database 
 - [Security Controls](#security-controls)
 - [Terraform Architecture](#terraform-architecture)
 - [Repository Structure](#repository-structure)
-- [Application Repository](#application-repository)
 - [Deployment Guide](#deployment-guide)
 - [Application Verification](#application-verification)
 - [Resilience Testing](#resilience-testing)
@@ -78,17 +77,20 @@ This is a logical architecture view. RDS Multi-AZ replication and failover are m
                      /            \
               Availability Zone A  Availability Zone B
                      |              |
-                     |              |
                 App EC2 Instance  App EC2 Instance
                  Private Subnet    Private Subnet
-                     \              /
-                      \            /
-                       Auto Scaling
+                     |              |
+                     +------+-------+
                             |
-                         RDS MySQL
-                      Private Subnets
+                       RDS MySQL
+                     Private Subnets
                          Multi-AZ
+
+             Auto Scaling Group manages
+             EC2 instance capacity and replacement
 ```
+
+The Auto Scaling Group manages the application EC2 instances. The application instances connect directly to the RDS database through the private network.
 
 ---
 
@@ -109,6 +111,7 @@ This is a logical architecture view. RDS Multi-AZ replication and failover are m
 | AWS IAM | Grants EC2 permission to retrieve the database secret and use Systems Manager |
 | Amazon CloudWatch | Provides metrics used by Auto Scaling target tracking |
 | Terraform | Provisions and manages AWS infrastructure |
+| GitHub Actions | Automates Terraform formatting and validation checks |
 | GitHub | Hosts infrastructure and application source code |
 
 ---
@@ -167,7 +170,7 @@ The Launch Template uses EC2 user data to automate instance initialization.
 The bootstrap process:
 
 1. Installs the required runtime and dependencies.
-2. Retrieves application source code from the separate application repository.
+2. Retrieves application source code from its configured Git repository.
 3. Configures the application environment.
 4. Retrieves the database password from Systems Manager Parameter Store.
 5. Installs Node.js dependencies.
@@ -245,31 +248,31 @@ IAM configuration is maintained at the environment level.
 ### Module Dependency Flow
 
 ```text
-              environments/dev
+               environments/dev
                      |
                      |
-              Network Module
+               Network Module
                      |
-              VPC and Subnets
+               VPC and Subnets
                      |
-          +----------+----------+
-          |                     |
-          v                     v
-    Security Module       Database Module
-          |                     |
-     Security Groups        RDS MySQL
-          |                     |
-          +----------+----------+
+           +----------+----------+
+           |                     |
+           v                     v
+     Security Module       Database Module
+           |                     |
+      Security Groups        RDS MySQL
+           |                     |
+           +----------+----------+
                      |
                      v
-               Compute Module
+                Compute Module
                      |
-          +----------+----------+
-          |                     |
-          v                     v
-       Application ALB       Auto Scaling
+           +----------+----------+
+           |                     |
+           v                     v
+        Application ALB       Auto Scaling
                                   |
-                             EC2 Instances
+                              EC2 Instances
 ```
 
 The development environment connects the modules by passing VPC IDs, subnet IDs, security group IDs, database endpoint information and instance profile information through module inputs and outputs.
@@ -278,12 +281,25 @@ The development environment connects the modules by passing VPC IDs, subnet IDs,
 
 ## Repository Structure
 
-The infrastructure and application are maintained in separate GitHub repositories.
+Infrastructure and application code are maintained together in a single GitHub repository.
 
-### Infrastructure Repository
+**Repository:** [Highly-Available-3-Tier-Web-Application](https://github.com/SaivammsiBara/Highly-Available-3-Tier-Web-Application)
 
 ```text
-Highly-available-3tier-Infra/
+Highly-Available-3-Tier-Web-Application/
+│
+├── .github/
+│   └── workflows/
+│       └── terraform-validation.yml
+│
+├── application/
+│   ├── migrations/
+│   ├── server.js
+│   └── package.json
+│
+├── docs/
+│   ├── architecture.png
+│   └── screenshots/
 │
 ├── environments/
 │   └── dev/
@@ -327,25 +343,6 @@ Local Terraform state, saved plans, credentials, private keys and other sensitiv
 
 ---
 
-## Application Repository
-
-The application is maintained separately:
-
-**Repository:** [Highly Available 3-Tier Web Application](https://github.com/SaivammsiBara/Highly-Available-3-Tier-Web-Application)
-
-The application includes:
-
-- Node.js and Express backend.
-- E-commerce storefront.
-- MySQL database integration.
-- Database migration scripts.
-- Product catalogue and demo checkout functionality.
-- Systemd-based application service configuration.
-
-The infrastructure Launch Template retrieves the application source during EC2 bootstrap.
-
----
-
 ## Deployment Guide
 
 ### Prerequisites
@@ -355,14 +352,14 @@ The infrastructure Launch Template retrieves the application source during EC2 b
 - Git installed.
 - IAM permissions for the resources defined by the Terraform configuration.
 - Permission to assume the Terraform execution role configured in the provider.
-- Access to the application repository.
+- Access to the application source code and its required deployment configuration.
 
-### 1. Clone the Infrastructure Repository
+### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/SaivammsiBara/Highly-available-3tier-Infra.git
+git clone https://github.com/SaivammsiBara/Highly-Available-3-Tier-Web-Application.git
 
-cd Highly-available-3tier-Infra
+cd Highly-Available-3-Tier-Web-Application
 ```
 
 ### 2. Format the Terraform Configuration
@@ -456,6 +453,8 @@ The result for order `BLX-1` was:
 
 This independently confirms that the order record and four associated order-item records were persisted in MySQL.
 
+A dedicated screenshot of this query result is pending.
+
 The storefront is a demonstration application. No real payment processing is implemented; use dummy information for demonstration orders.
 
 ---
@@ -473,12 +472,11 @@ The storefront is a demonstration application. No real payment processing is imp
 3. The Auto Scaling Group detected the reduction in healthy capacity.
 4. A replacement EC2 instance was launched automatically.
 5. The replacement instance reached `InService` and passed health checks.
-6. The remaining application instance continued running.
-7. The application remained accessible through the ALB during the replacement process.
+6. The Auto Scaling Group restored its desired capacity of two healthy instances.
 
-**Result:** The replacement instance became healthy and the Auto Scaling Group restored its desired capacity of two healthy instances.
+**Result:** Automatic EC2 replacement and recovery of the desired Auto Scaling Group capacity were demonstrated.
 
-This validates EC2 instance replacement and application accessibility during recovery. It does not establish a formal zero-downtime guarantee.
+A fresh `curl` status-code test during instance termination and replacement is pending. Therefore, uninterrupted application accessibility during the replacement process is not claimed here.
 
 ### Multi-AZ Database Resilience
 
@@ -534,6 +532,15 @@ The following screenshots document the AWS infrastructure deployment and configu
 
 ![RDS Subnet Group](docs/screenshots/13-rds-subnet-group.png)
 
+**Evidence improvements pending:**
+
+- Correct and update the architecture diagram to match the actual Terraform security-group, IAM and egress configuration.
+- Capture the database query result for `BLX-1`.
+- Capture the HTTP status-code loop during EC2 termination and the subsequent ASG/target-group recovery state.
+- Verify the target-group health-check path and update its screenshot if necessary.
+- Capture security-group inbound and outbound rules, rather than only the security-group list.
+- Remove or obscure AWS account IDs in screenshots before publishing.
+
 ---
 
 ## Cost Management and Cleanup
@@ -579,7 +586,7 @@ Potential improvements:
 - Configure HTTPS using AWS Certificate Manager.
 - Add a custom domain using Route 53.
 - Configure remote Terraform state using S3 with appropriate state locking.
-- Add a CI/CD pipeline using GitHub Actions.
+- Extend GitHub Actions with automated infrastructure deployment after validation.
 - Pin application deployments to a specific Git commit.
 - Configure Auto Scaling instance refresh.
 - Add CloudWatch alarms for EC2, ALB and RDS.
