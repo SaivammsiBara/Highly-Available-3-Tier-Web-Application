@@ -33,6 +33,7 @@ module "compute" {
   project_name = var.project_name
   environment  = var.environment
   aws_region   = var.aws_region
+  app_git_ref  = var.app_git_ref
 
   vpc_id                 = module.network.vpc_id
   public_subnet_ids      = module.network.public_subnet_ids

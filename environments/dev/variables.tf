@@ -57,3 +57,9 @@ variable "db_password_version" {
   type        = number
   default     = 1
 }
+
+variable "app_git_ref" {
+  description = "Application Git tag or branch to deploy"
+  type        = string
+  default     = "v1.0.0"
+}

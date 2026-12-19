@@ -47,3 +47,13 @@ variable "instance_profile_name" {
   description = "EC2 IAM instance profile name"
   type        = string
 }
+
+variable "app_git_ref" {
+  description = "Git branch or tag used to deploy the application"
+  type        = string
+}
+
+variable "db_password_parameter_name" {
+  description = "SSM parameter name containing the database password"
+  type        = string
+}

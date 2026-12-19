@@ -1,6 +1,6 @@
 # Application Load Balancer
 resource "aws_lb" "main" {
-  name               = "baraluxe-dev-alb"
+  name               = "${lower(var.project_name)}-${var.environment}-alb"
   internal           = false
   load_balancer_type = "application"
 
@@ -21,7 +21,7 @@ resource "aws_lb" "main" {
 
 # Application Target Group
 resource "aws_lb_target_group" "app" {
-  name        = "baraluxe-dev-app-tg"
+  name        = "${lower(var.project_name)}-${var.environment}-app-tg"
   port        = 3001
   protocol    = "HTTP"
   vpc_id      = var.vpc_id
@@ -140,7 +140,7 @@ resource "aws_launch_template" "app" {
 
     echo "Cloning Highly-Available-3-Tier-Web-Application repository..."
 
-    git clone --branch main --depth 1 \
+    git clone --branch ${var.app_git_ref} --depth 1 \
       https://github.com/SaivammsiBara/Highly-Available-3-Tier-Web-Application.git \
       "$REPO_DIR"
 
@@ -185,10 +185,11 @@ resource "aws_launch_template" "app" {
     # application/db.js retrieves it directly from AWS SSM.
     install -d -o root -g baraluxe -m 0750 /etc/baraluxe
 
-    printf 'DB_HOST=%s\nDB_USER=baraluxe_admin\nDB_NAME=BaraluxeDb\nDB_PORT=3306\nPORT=3001\nAWS_REGION=%s\n' \
-      "${var.db_address}" \
-      "${var.aws_region}" \
-      > /etc/baraluxe/baraluxe.env
+    printf 'DB_HOST=%s\nDB_USER=baraluxe_admin\nDB_NAME=BaraluxeDb\nDB_PORT=3306\nPORT=3001\nAWS_REGION=%s\nDB_PASSWORD_PARAMETER_NAME=%s\n' \
+    "${var.db_address}" \
+    "${var.aws_region}" \
+    "${var.db_password_parameter_name}" \
+    > /etc/baraluxe/baraluxe.env
 
     chmod 640 /etc/baraluxe/baraluxe.env
     chown root:baraluxe /etc/baraluxe/baraluxe.env
