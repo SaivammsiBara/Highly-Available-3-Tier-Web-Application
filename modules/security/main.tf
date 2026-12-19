@@ -1,12 +1,12 @@
 
 # Application Load Balancer Security Group
 resource "aws_security_group" "alb" {
-  name        = "Baraluxe-SG-ALB"
+  name        = "${var.project_name}-${var.environment}-SG-ALB"
   description = "Allow HTTP traffic from the internet"
   vpc_id      = var.vpc_id
-
+  egress      = []
   tags = {
-    Name = "Baraluxe-SG-ALB"
+    Name = "${var.project_name}-${var.environment}-SG-ALB"
   }
 }
 
@@ -31,12 +31,12 @@ resource "aws_vpc_security_group_egress_rule" "alb_to_app" {
 
 # Application EC2 Security Group
 resource "aws_security_group" "app" {
-  name        = "Baraluxe-SG-App"
+  name        = "${var.project_name}-${var.environment}-SG-App"
   description = "Allow application traffic only from ALB"
   vpc_id      = var.vpc_id
-
+  egress      = []
   tags = {
-    Name = "Baraluxe-SG-App"
+    Name = "${var.project_name}-${var.environment}-SG-App"
   }
 }
 
@@ -48,20 +48,32 @@ resource "aws_vpc_security_group_ingress_rule" "app_from_alb" {
   ip_protocol                  = "tcp"
 }
 
-resource "aws_vpc_security_group_egress_rule" "app_all" {
+resource "aws_vpc_security_group_egress_rule" "app_https" {
   security_group_id = aws_security_group.app.id
+  description       = "Allow HTTPS outbound traffic"
   cidr_ipv4         = "0.0.0.0/0"
-  ip_protocol       = "-1"
+  from_port         = 443
+  to_port           = 443
+  ip_protocol       = "tcp"
+}
+
+resource "aws_vpc_security_group_egress_rule" "app_to_rds" {
+  security_group_id            = aws_security_group.app.id
+  referenced_security_group_id = aws_security_group.rds.id
+  description                  = "Allow application to connect to RDS"
+  from_port                    = 3306
+  to_port                      = 3306
+  ip_protocol                  = "tcp"
 }
 
 # RDS MySQL Security Group
 resource "aws_security_group" "rds" {
-  name        = "Baraluxe-SG-RDS"
+  name        = "${var.project_name}-${var.environment}-SG-RDS"
   description = "Allow MySQL traffic only from application servers"
   vpc_id      = var.vpc_id
-
+  egress      = []
   tags = {
-    Name = "Baraluxe-SG-RDS"
+    Name = "${var.project_name}-${var.environment}-SG-RDS"
   }
 }
 
@@ -71,10 +83,4 @@ resource "aws_vpc_security_group_ingress_rule" "rds_mysql" {
   from_port                    = 3306
   to_port                      = 3306
   ip_protocol                  = "tcp"
-}
-
-resource "aws_vpc_security_group_egress_rule" "rds_all" {
-  security_group_id = aws_security_group.rds.id
-  cidr_ipv4         = "0.0.0.0/0"
-  ip_protocol       = "-1"
 }
