@@ -41,8 +41,9 @@ module "compute" {
   alb_security_group_id = module.security.alb_security_group_id
   app_security_group_id = module.security.app_security_group_id
 
-  db_address            = module.database.db_address
-  instance_profile_name = aws_iam_instance_profile.ec2_profile.name
+  db_address                 = module.database.db_address
+  db_password_parameter_name = module.database.db_password_parameter_name
+  instance_profile_name      = aws_iam_instance_profile.ec2_profile.name
 
   depends_on = [
     module.database,

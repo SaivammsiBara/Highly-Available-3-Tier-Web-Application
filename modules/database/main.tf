@@ -9,8 +9,8 @@ ephemeral "random_password" "db" {
 }
 # RDS Master Password - SSM Parameter Store
 resource "aws_ssm_parameter" "db_password" {
-  name        = "/baraluxe/dev/DB_PASSWORD"
-  description = "Baraluxe development database master password"
+  name        = "/${lower(var.project_name)}/${var.environment}/DB_PASSWORD"
+  description = "${var.project_name} ${var.environment} database master password"
 
   type = "SecureString"
   tier = "Standard"
@@ -39,7 +39,7 @@ resource "aws_db_subnet_group" "main" {
 
 # RDS MySQL Database
 resource "aws_db_instance" "main" {
-  identifier = "baraluxe-dev-db"
+  identifier = "${lower(var.project_name)}-${var.environment}-db"
 
   engine         = "mysql"
   instance_class = "db.t3.micro"
@@ -68,5 +68,23 @@ resource "aws_db_instance" "main" {
     Name        = "${var.project_name}-RDS"
     Project     = var.project_name
     Environment = var.environment
+  }
+}
+
+# CloudWatch Alarm - RDS CPU Utilization
+resource "aws_cloudwatch_metric_alarm" "rds_cpu" {
+  alarm_name          = "${var.project_name}-${var.environment}-RDS-High-CPU"
+  alarm_description   = "Triggers when RDS CPU utilization reaches 80 percent."
+  namespace           = "AWS/RDS"
+  metric_name         = "CPUUtilization"
+  statistic           = "Average"
+  period              = 60
+  evaluation_periods  = 3
+  threshold           = 80
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    DBInstanceIdentifier = aws_db_instance.main.identifier
   }
 }

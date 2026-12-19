@@ -51,7 +51,7 @@ resource "aws_iam_role_policy" "db_parameter_access" {
         Action = [
           "ssm:GetParameter"
         ]
-        Resource = "arn:${data.aws_partition.current.partition}:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/baraluxe/dev/DB_PASSWORD"
+        Resource = module.database.db_password_parameter_arn
       }
     ]
   })

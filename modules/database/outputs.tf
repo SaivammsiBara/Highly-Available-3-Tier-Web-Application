@@ -12,3 +12,13 @@ output "db_identifier" {
   description = "RDS database identifier"
   value       = aws_db_instance.main.identifier
 }
+
+output "db_password_parameter_name" {
+  description = "SSM parameter name containing the database password"
+  value       = aws_ssm_parameter.db_password.name
+}
+
+output "db_password_parameter_arn" {
+  description = "SSM parameter ARN containing the database password"
+  value       = aws_ssm_parameter.db_password.arn
+}
