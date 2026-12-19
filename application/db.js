@@ -1,4 +1,3 @@
-
 const mysql = require('mysql2/promise');
 const {
     SSMClient,
@@ -13,6 +12,14 @@ async function createDatabasePool() {
     // On AWS EC2, retrieve the password from Parameter Store.
     // Locally, use DB_PASSWORD from the Ubuntu .env file.
     if (!password) {
+        const parameterName = process.env.DB_PASSWORD_PARAMETER_NAME;
+
+        if (!parameterName) {
+            throw new Error(
+                'DB_PASSWORD_PARAMETER_NAME environment variable is not configured.'
+            );
+        }
+
         console.log('Retrieving database password from Parameter Store...');
 
         const ssm = new SSMClient({
@@ -21,7 +28,7 @@ async function createDatabasePool() {
 
         const response = await ssm.send(
             new GetParameterCommand({
-                Name: '/baraluxe/dev/DB_PASSWORD',
+                Name: parameterName,
                 WithDecryption: true
             })
         );
@@ -37,6 +44,7 @@ async function createDatabasePool() {
         console.log('Database password retrieved successfully.');
     }
 
+    // Validate required database configuration.
     const requiredVariables = [
         'DB_HOST',
         'DB_USER',
@@ -45,10 +53,13 @@ async function createDatabasePool() {
 
     for (const variable of requiredVariables) {
         if (!process.env[variable]) {
-            throw new Error(`Missing required environment variable: ${variable}`);
+            throw new Error(
+                `Missing required environment variable: ${variable}`
+            );
         }
     }
 
+    // Create MySQL connection pool.
     return mysql.createPool({
         host: process.env.DB_HOST,
         user: process.env.DB_USER,
