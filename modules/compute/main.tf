@@ -274,9 +274,17 @@ resource "aws_autoscaling_group" "app" {
 
   launch_template {
     id      = aws_launch_template.app.id
-    version = "$Latest"
+    version = aws_launch_template.app.latest_version
   }
 
+  instance_refresh {
+    strategy = "Rolling"
+
+    preferences {
+      min_healthy_percentage = 50
+      instance_warmup        = 300
+    }
+  }
   tag {
     key                 = "Name"
     value               = "${var.project_name}-App-Server"
@@ -298,7 +306,7 @@ resource "aws_autoscaling_group" "app" {
 
 # Auto Scaling Policy - CPU Target Tracking
 resource "aws_autoscaling_policy" "cpu_target_tracking" {
-  name                   = "Baraluxe-CPU-Target-Tracking"
+  name                   = "${var.project_name}-${var.environment}-CPU-Target-Tracking"
   policy_type            = "TargetTrackingScaling"
   autoscaling_group_name = aws_autoscaling_group.app.name
 
@@ -310,5 +318,43 @@ resource "aws_autoscaling_policy" "cpu_target_tracking" {
     }
 
     target_value = 60.0
+  }
+}
+
+# CloudWatch Alarm - Unhealthy Application Targets
+resource "aws_cloudwatch_metric_alarm" "unhealthy_hosts" {
+  alarm_name          = "${var.project_name}-${var.environment}-Unhealthy-Hosts"
+  alarm_description   = "Triggers when one or more application targets become unhealthy."
+  namespace           = "AWS/ApplicationELB"
+  metric_name         = "UnHealthyHostCount"
+  statistic           = "Maximum"
+  period              = 60
+  evaluation_periods  = 3
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    LoadBalancer = aws_lb.main.arn_suffix
+    TargetGroup  = aws_lb_target_group.app.arn_suffix
+  }
+}
+
+
+# CloudWatch Alarm - ALB 5XX Errors
+resource "aws_cloudwatch_metric_alarm" "alb_5xx" {
+  alarm_name          = "${var.project_name}-${var.environment}-ALB-5xx"
+  alarm_description   = "Triggers when the ALB generates at least 5 HTTP 5XX errors per minute for 5 consecutive minutes."
+  namespace           = "AWS/ApplicationELB"
+  metric_name         = "HTTPCode_ELB_5XX_Count"
+  statistic           = "Sum"
+  period              = 60
+  evaluation_periods  = 5
+  threshold           = 5
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    LoadBalancer = aws_lb.main.arn_suffix
   }
 }
